@@ -85,7 +85,7 @@ The file is yours to delete. Deleting it makes the next session ask for the lang
 
 ## How it works and safety
 
-The extension wraps `Text.prototype.render` from `@earendil-works/pi-tui`, the path every tip line goes through, and only touches lines that start with `Tip: ` and the exact English pointer line. The catalog is read from the running OMO installation at `dist/bundle/chunks/*.js`, falling back to `dist/modes/interactive/tips/catalog/*-tips.js`. The English text is parsed with a hand-written scanner, never `eval` or `Function`.
+The extension wraps `Text.prototype.render` from `@earendil-works/pi-tui`, the path every tip line goes through, and only touches lines that start with `Tip: ` and the exact English pointer line. The catalog is read from the running OMO installation at `dist/bundle/chunks/*.js`, falling back to `dist/modes/interactive/tips/catalog/*-tips.js`. The standalone omo binary has no `dist/`, so there the tip definitions are read from its executable (`~/.omo/binary-runtime/<version>/omo.exe`), which carries the engine as plain JS. The English text is parsed with a hand-written scanner, never `eval` or `Function`.
 
 - **No runtime edits.** The extension never writes OMO's files or `settings.json`. Rendering is changed only in memory.
 - **English fallback.** A missing translation, a placeholder mismatch, a corrupt store file, or a missing internal leaves the original English text in place.

@@ -85,7 +85,7 @@ print, JSON, RPC 모드에서는 질문하지 않고 저장된 표를 그대로 
 
 ## 동작 방식과 안전장치
 
-이 확장은 모든 팁 줄이 지나가는 `@earendil-works/pi-tui`의 `Text.prototype.render`를 감싸고, `Tip: `로 시작하는 줄과 정확히 일치하는 영어 안내 줄만 처리합니다. 원문 목록은 실행 중인 OMO 설치의 `dist/bundle/chunks/*.js`에서 먼저 읽고, 없으면 `dist/modes/interactive/tips/catalog/*-tips.js`를 씁니다. 영어 문장은 직접 만든 스캐너로 읽으며 `eval`이나 `Function`은 쓰지 않습니다.
+이 확장은 모든 팁 줄이 지나가는 `@earendil-works/pi-tui`의 `Text.prototype.render`를 감싸고, `Tip: `로 시작하는 줄과 정확히 일치하는 영어 안내 줄만 처리합니다. 원문 목록은 실행 중인 OMO 설치의 `dist/bundle/chunks/*.js`에서 먼저 읽고, 없으면 `dist/modes/interactive/tips/catalog/*-tips.js`를 씁니다. 독립 실행형 omo에는 `dist/`가 없어서, 엔진을 평문 JS로 담고 있는 실행 파일(`~/.omo/binary-runtime/<버전>/omo.exe`)에서 팁 정의를 읽습니다. 영어 문장은 직접 만든 스캐너로 읽으며 `eval`이나 `Function`은 쓰지 않습니다.
 
 - **런타임 파일을 고치지 않습니다.** OMO 파일이나 `settings.json`에 쓰지 않습니다. 바뀌는 것은 메모리에서 그리는 문장뿐입니다.
 - **영어 폴백.** 번역이 없거나, 플레이스홀더가 맞지 않거나, 저장 파일이 깨졌거나, 내부 접점이 없으면 원래 영어 문장을 그대로 씁니다.

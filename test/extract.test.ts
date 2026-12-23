@@ -24,8 +24,11 @@ import {
 
 const RUNTIME_PARENT = join(homedir(), ".omo", "agent", "runtime");
 
+const BINARY_NAME = process.platform === "win32" ? "omo.exe" : "omo";
+
+/** A bundled npm runtime (`dist/bundle`) or a standalone binary runtime (`omo.exe` beside `package.json`). */
 function hasBundle(root: string): boolean {
-	return existsSync(join(root, "dist", "bundle"));
+	return existsSync(join(root, "dist", "bundle")) || existsSync(join(root, BINARY_NAME));
 }
 
 function newestRuntimeRoot(): string | null {
@@ -77,10 +80,12 @@ if (runtimeAvailable && RUNTIME_ROOT) {
 		const chunks = existsSync(chunkDir) ? readdirSync(chunkDir).map((name) => join(chunkDir, name)) : [];
 		const sources = [join(RUNTIME_ROOT, "dist", "modes", "interactive", "tips", "startup-tip.js"), ...chunks]
 			.filter((file) => file.endsWith(".js") && existsSync(file));
+		// The standalone binary runtime embeds the engine in its executable.
+		if (existsSync(join(RUNTIME_ROOT, BINARY_NAME))) sources.push(join(RUNTIME_ROOT, BINARY_NAME));
 		// Bundled chunks escape the arrow as \u21B3, so compare the text after it.
 		const found = sources.some((file) => {
-			const text = readFileSync(file, "utf8");
-			return POINTER_FORMS.some((pointer) => text.includes(pointer.slice(2)));
+			const bytes = readFileSync(file);
+			return POINTER_FORMS.some((pointer) => bytes.includes(Buffer.from(pointer.slice(2))));
 		});
 		expect(found).toBe(true);
 	});
@@ -255,6 +260,28 @@ describe("loadTemplates reasoning-level notice", () => {
 				'export const REASONING_LEVEL_TIP_ID = "reasoning-level-key";\nexport function f(key) { return `Tip: ${key} changes the reasoning level`; }\n',
 			);
 			expect(loadTemplates(root).templates).toEqual([
+				{ id: "reasoning-level-key", en: "{0} changes the reasoning level", slots: 1 },
+			]);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("reads the catalog and the notice from a standalone binary runtime that has no dist/", () => {
+		const root = mkdtempSync(join(tmpdir(), "tips-extract-"));
+		try {
+			const padding = Buffer.alloc(64 * 1024, 0xa5);
+			const catalog = 'u=[{id:"alpha",bindings:[],render:()=>"Alpha tip."},{id:"beta",bindings:["app.x"],render:(e)=>`Press ${e("app.x")} for beta.`}],';
+			const notice = 'if(key)return{tipId:"reasoning-level-key",line:`Tip: ${key} changes the reasoning level`}';
+			writeFileSync(join(root, "package.json"), '{"name":"omo","version":"5.1.184"}');
+			// The compiled binary also names the id in a symbol table before the notice code.
+			const symbols = Buffer.from("\u0000StreamingRevealController\u0000reasoning-level-key\u0000resetForNewTurn\u0000");
+			writeFileSync(join(root, BINARY_NAME), Buffer.concat([padding, symbols, padding, Buffer.from(notice), padding, Buffer.from(catalog), padding]));
+			const result = loadTemplates(root);
+			expect(result.files).toEqual([join(root, BINARY_NAME)]);
+			expect(result.templates).toEqual([
+				{ id: "alpha", en: "Alpha tip.", slots: 0 },
+				{ id: "beta", en: "Press {0} for beta.", slots: 1 },
 				{ id: "reasoning-level-key", en: "{0} changes the reasoning level", slots: 1 },
 			]);
 		} finally {

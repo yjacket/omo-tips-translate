@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 
 export type TipTemplate = { id: string; en: string; slots: number };
@@ -331,8 +331,74 @@ function findReasoningLevelSource(runtimeRoot: string): string | undefined {
 	}
 }
 
+const BINARY_TIP_MARK = ",bindings:[";
+const BINARY_WINDOW_PAD = 4096;
+const BINARY_MAX_SPAN = 4 * 1024 * 1024;
+const BINARY_READ_CHUNK = 8 * 1024 * 1024;
+
+/**
+ * The standalone omo binary (`~/.omo/binary-runtime/<version>/omo.exe` beside `package.json`) ships no
+ * `dist/`: its engine is embedded in the executable as plain JS. The executable is scanned in chunks for
+ * the tip objects (`{id:"...",bindings:[...],render:...}`) and the reasoning notice, and only the text
+ * around them is decoded.
+ */
+function binarySources(runtimeRoot: string): { file: string; catalog?: string; notices: string[] } | undefined {
+	const file = resolve(runtimeRoot, process.platform === "win32" ? "omo.exe" : "omo");
+	if (!existsSync(file)) return undefined;
+	let fd: number;
+	try {
+		fd = openSync(file, "r");
+	} catch {
+		return undefined;
+	}
+	try {
+		const size = fstatSync(fd).size;
+		const needles = [Buffer.from(BINARY_TIP_MARK), Buffer.from(REASONING_LEVEL_ID)];
+		const overlap = Math.max(...needles.map((needle) => needle.length)) - 1;
+		const first = needles.map(() => -1);
+		const last = needles.map(() => -1);
+		// The id also sits in compiled symbol tables; every hit is kept so the one beside the notice code is found.
+		const noticeHits: number[] = [];
+		const buffer = Buffer.alloc(BINARY_READ_CHUNK + overlap);
+		let offset = 0;
+		let carry = 0;
+		while (offset < size) {
+			const read = readSync(fd, buffer, carry, BINARY_READ_CHUNK, offset);
+			if (read <= 0) break;
+			const length = carry + read;
+			needles.forEach((needle, k) => {
+				for (let at = buffer.indexOf(needle); at !== -1 && at + needle.length <= length; at = buffer.indexOf(needle, at + 1)) {
+					const position = offset - carry + at;
+					if (first[k] === -1) first[k] = position;
+					last[k] = Math.max(last[k], position);
+					if (k === 1 && noticeHits.length < 32 && !noticeHits.includes(position)) noticeHits.push(position);
+				}
+			});
+			offset += read;
+			carry = Math.min(overlap, length);
+			buffer.copy(buffer, 0, length - carry, length);
+		}
+		const text = (start: number, end: number): string => {
+			const from = Math.max(0, start);
+			const window = Buffer.alloc(Math.min(size, end) - from);
+			readSync(fd, window, 0, window.length, from);
+			return window.toString("utf8");
+		};
+		const tipFirst = first[0];
+		const catalog = tipFirst !== -1 && last[0] - tipFirst <= BINARY_MAX_SPAN
+			? text(tipFirst - BINARY_WINDOW_PAD, last[0] + BINARY_WINDOW_PAD)
+			: undefined;
+		return { file, catalog, notices: noticeHits.map((hit) => text(hit, hit + BINARY_WINDOW_PAD)) };
+	} catch {
+		return undefined;
+	} finally {
+		closeSync(fd);
+	}
+}
+
 export function loadTemplates(runtimeRoot: string): { templates: TipTemplate[]; files: string[] } {
 	const files = findCatalogFiles(runtimeRoot);
+	const binary = files.length === 0 ? binarySources(runtimeRoot) : undefined;
 	const seen = new Set<string>();
 	const templates: TipTemplate[] = [];
 	for (const file of files) {
@@ -348,10 +414,19 @@ export function loadTemplates(runtimeRoot: string): { templates: TipTemplate[]; 
 			templates.push(template);
 		}
 	}
+	if (binary?.catalog !== undefined) {
+		files.push(binary.file);
+		for (const template of extractTemplates(binary.catalog)) {
+			if (seen.has(template.id)) continue;
+			seen.add(template.id);
+			templates.push(template);
+		}
+	}
 
 	if (!seen.has(REASONING_LEVEL_ID)) {
 		const noticeSource = findReasoningLevelSource(runtimeRoot);
-		const notice = noticeSource && extractReasoningLevelTemplate(noticeSource);
+		const notice = (noticeSource && extractReasoningLevelTemplate(noticeSource))
+			|| binary?.notices.map(extractReasoningLevelTemplate).find((found) => found !== undefined);
 		if (notice) {
 			seen.add(notice.id);
 			templates.push(notice);
